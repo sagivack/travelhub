@@ -29,6 +29,9 @@ from trips.serializers import (
 from trips.services import create_trip, duplicate_trip
 
 
+from drf_yasg.utils import swagger_auto_schema
+
+
 class TripViewSet(viewsets.ModelViewSet):
     """
     Point d'accès complet pour la gestion des voyages (/api/trips/).
@@ -49,6 +52,9 @@ class TripViewSet(viewsets.ModelViewSet):
     ]
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False) or not self.request.user.is_authenticated:
+            return Trip.objects.none()
+
         # Sous-requête évitant les jointures démultiplicatrices pour les agrégations
         accessible_trip_ids = Participation.objects.filter(
             user=self.request.user
@@ -84,6 +90,14 @@ class TripViewSet(viewsets.ModelViewSet):
         trip = create_trip(owner=self.request.user, **serializer.validated_data)
         serializer.instance = trip
 
+    @swagger_auto_schema(
+        operation_description="Synthèse et agrégats du voyage (durée, budget total, répartition par catégorie, pays visités, participants et prochaine activité à venir).",
+        responses={
+            200: "Synthèse détaillée du voyage avec budget et statistiques",
+            401: "Authentification requise",
+            404: "Voyage introuvable ou accès non autorisé",
+        },
+    )
     @action(detail=True, methods=["get"], permission_classes=[permissions.IsAuthenticated])
     def summary(self, request, pk=None):
         """
@@ -164,6 +178,16 @@ class TripViewSet(viewsets.ModelViewSet):
         }
         return Response(data, status=status.HTTP_200_OK)
 
+    @swagger_auto_schema(
+        operation_description="Duplique un voyage, ses destinations et ses activités dans une transaction atomique. Décale toutes les dates si start_date est fournie.",
+        request_body=TripDuplicateSerializer,
+        responses={
+            201: TripSerializer,
+            400: "Erreur de validation des paramètres",
+            401: "Authentification requise",
+            404: "Voyage d'origine introuvable",
+        },
+    )
     @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated])
     def duplicate(self, request, pk=None):
         """
@@ -183,6 +207,26 @@ class TripViewSet(viewsets.ModelViewSet):
         output_serializer = TripSerializer(new_trip, context={"request": request})
         return Response(output_serializer.data, status=status.HTTP_201_CREATED)
 
+    @swagger_auto_schema(
+        method="get",
+        operation_description="Consulte la liste des participants d'un voyage.",
+        responses={
+            200: ParticipationSerializer(many=True),
+            401: "Authentification requise",
+            404: "Voyage introuvable",
+        },
+    )
+    @swagger_auto_schema(
+        method="post",
+        operation_description="Ajoute un participant au voyage (réservé au propriétaire 'owner').",
+        request_body=ParticipantAddSerializer,
+        responses={
+            201: ParticipationSerializer,
+            400: "Utilisateur inexistant ou déjà participant",
+            403: "Action réservée au propriétaire",
+            404: "Voyage introuvable",
+        },
+    )
     @action(detail=True, methods=["get", "post"], permission_classes=[permissions.IsAuthenticated])
     def participants(self, request, pk=None):
         """
@@ -213,6 +257,27 @@ class TripViewSet(viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
+    @swagger_auto_schema(
+        method="patch",
+        operation_description="Modifie le rôle d'un participant existant (editor <-> viewer, réservé au propriétaire).",
+        request_body=ParticipantUpdateSerializer,
+        responses={
+            200: ParticipationSerializer,
+            400: "Modification interdite sur le propriétaire",
+            403: "Action réservée au propriétaire",
+            404: "Participant introuvable",
+        },
+    )
+    @swagger_auto_schema(
+        method="delete",
+        operation_description="Retire un participant du voyage (réservé au propriétaire).",
+        responses={
+            204: "Participant retiré avec succès",
+            400: "Le propriétaire ne peut pas être retiré",
+            403: "Action réservée au propriétaire",
+            404: "Participant introuvable",
+        },
+    )
     @action(
         detail=True,
         methods=["patch", "delete"],
@@ -281,6 +346,9 @@ class DestinationViewSet(viewsets.ModelViewSet):
         return super().create(request, *args, **kwargs)
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False) or not self.request.user.is_authenticated:
+            return Destination.objects.none()
+
         accessible_trip_ids = Participation.objects.filter(
             user=self.request.user
         ).values("trip_id")
@@ -318,6 +386,9 @@ class ActivityViewSet(viewsets.ModelViewSet):
         return super().create(request, *args, **kwargs)
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False) or not self.request.user.is_authenticated:
+            return Activity.objects.none()
+
         accessible_trip_ids = Participation.objects.filter(
             user=self.request.user
         ).values("trip_id")
