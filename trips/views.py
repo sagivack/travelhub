@@ -31,6 +31,15 @@ from trips.services import create_trip, duplicate_trip
 
 from drf_yasg.utils import swagger_auto_schema
 
+from integrations.clients.countries import get_country_info
+from integrations.clients.open_meteo import geocode, get_weather_forecast
+from integrations.exceptions import (
+    CountryNotFoundError,
+    ExternalServiceError,
+    LocationNotFoundError,
+)
+from integrations.services import build_destination_details
+
 
 class TripViewSet(viewsets.ModelViewSet):
     """
@@ -363,6 +372,116 @@ class DestinationViewSet(viewsets.ModelViewSet):
             )
             .order_by("arrival_date", "id")
         )
+
+    @swagger_auto_schema(
+        operation_description="Retourne les données agrégées d'une destination : base interne, géolocalisation, météo (Open-Meteo) et pays (Countries GraphQL). Chaque service externe indique son propre statut.",
+        responses={
+            200: "Données agrégées complètes de la destination",
+            401: "Authentification requise",
+            404: "Destination introuvable",
+        },
+    )
+    @action(detail=True, methods=["get"])
+    def details(self, request, pk=None):
+        """
+        Agrégation complète pour la destination : données internes + géolocalisation + météo + pays.
+        Toujours 200 si la destination est accessible ; chaque source externe indique son statut.
+        """
+        destination = self.get_object()
+        data = build_destination_details(destination)
+        return Response(data, status=status.HTTP_200_OK)
+
+    @swagger_auto_schema(
+        operation_description="Retourne uniquement les prévisions météo Open-Meteo pour la destination sur la période du séjour.",
+        responses={
+            200: "Prévisions météo et conditions actuelles",
+            401: "Authentification requise",
+            404: "Ville introuvable par le service de géocodage",
+            503: "Service Open-Meteo indisponible",
+        },
+    )
+    @action(detail=True, methods=["get"])
+    def weather(self, request, pk=None):
+        """
+        Prévisions météo seules (Open-Meteo).
+        200 si succès, 404 si ville non localisée, 503 si service externe indisponible.
+        """
+        destination = self.get_object()
+        if destination.latitude is None or destination.longitude is None:
+            try:
+                geo = geocode(
+                    city=destination.city,
+                    country=destination.country,
+                    country_code=destination.country_code,
+                )
+                destination.latitude = geo["latitude"]
+                destination.longitude = geo["longitude"]
+                destination.country_code = geo["country_code"]
+                destination.save(update_fields=["latitude", "longitude", "country_code"])
+            except LocationNotFoundError as e:
+                return Response({"detail": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            except ExternalServiceError as e:
+                return Response({"detail": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        try:
+            weather_data = get_weather_forecast(
+                latitude=destination.latitude,
+                longitude=destination.longitude,
+                arrival_date=destination.arrival_date,
+                departure_date=destination.departure_date,
+            )
+            return Response(weather_data, status=status.HTTP_200_OK)
+        except ExternalServiceError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    @swagger_auto_schema(
+        operation_description="Retourne uniquement les informations culturelles et administratives du pays via Countries GraphQL.",
+        responses={
+            200: "Informations sur le pays",
+            401: "Authentification requise",
+            404: "Pays introuvable ou code de pays non identifié",
+            503: "Service Countries GraphQL indisponible",
+        },
+    )
+    @action(detail=True, methods=["get"])
+    def country(self, request, pk=None):
+        """
+        Informations pays seules (Countries GraphQL).
+        200 si succès, 404 si pays introuvable, 503 si service externe indisponible.
+        """
+        destination = self.get_object()
+        if not destination.country_code:
+            try:
+                geo = geocode(
+                    city=destination.city,
+                    country=destination.country,
+                    country_code=destination.country_code,
+                )
+                destination.latitude = geo["latitude"]
+                destination.longitude = geo["longitude"]
+                destination.country_code = geo["country_code"]
+                destination.save(update_fields=["latitude", "longitude", "country_code"])
+            except LocationNotFoundError:
+                return Response(
+                    {"detail": "Code de pays introuvable pour cette destination."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            except ExternalServiceError as e:
+                return Response({"detail": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        if not destination.country_code:
+            return Response(
+                {"detail": "Code de pays introuvable pour cette destination."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        try:
+            country_data = get_country_info(destination.country_code)
+            return Response(country_data, status=status.HTTP_200_OK)
+        except CountryNotFoundError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        except ExternalServiceError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 class ActivityViewSet(viewsets.ModelViewSet):
