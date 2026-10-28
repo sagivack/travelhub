@@ -9,6 +9,9 @@ from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 from rest_framework import permissions
 
+from django.views.decorators.csrf import csrf_exempt
+from travelhub.graphql_views import JWTGraphQLView
+
 schema_view = get_schema_view(
     openapi.Info(
         title="TravelHub API",
@@ -25,6 +28,8 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/", include("accounts.urls")),
     path("api/", include("trips.urls")),
+    # Point d'accès GraphQL avec interface interactive GraphiQL
+    path("graphql/", csrf_exempt(JWTGraphQLView.as_view(graphiql=True))),
     # Documentation interactive Swagger / OpenAPI (drf-yasg)
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",
