@@ -1,0 +1,28 @@
+================================================================================
+INF37407 — Technologies de l'inforoute (UQAR — Automne 2026)
+Projet TravelHub — Démonstration Vidéo
+================================================================================
+
+Lien direct vers la vidéo de démonstration (YouTube non répertoriée) :
+https://www.youtube.com/watch?v=92a3d1tmdZA&vq=hd720
+
+Astuce de visionnage :
+Veuillez vous assurer que la qualité de lecture est réglée sur 720p via la roue 
+crantée (paramètres en bas à droite du lecteur YouTube) pour une netteté 
+optimale du code et du terminal.
+
+--------------------------------------------------------------------------------
+Sommaire de la démonstration :
+1. Architecture et pile technologique (Django 5.2, PostgreSQL 18, DRF, GraphQL, SimpleJWT)
+2. Exécution des 93 tests automatisés (100 % de succès avec mocks réseau)
+3. API REST avec Swagger UI :
+   - Authentification JWT (Alice, mot de passe Demo12345!) et jeton Bearer
+   - Consultation du voyage complet (Paris et Rome)
+   - Résumé budgétaire calculé dynamiquement (/summary/)
+   - Enrichissement multi-sources (/details/) : PostgreSQL + Open-Meteo (géocodage et météo en direct) + Countries API GraphQL
+   - Contrôle d'accès par rôles RBAC (owner, editor, viewer avec refus 403)
+4. API GraphQL avec GraphiQL :
+   - Requête arborescente sans over-fetching ni under-fetching
+   - Parité des mutations validées par les serializers DRF
+5. Interface d'administration Django personnalisée (inlines et action « Marquer comme terminé »)
+================================================================================
