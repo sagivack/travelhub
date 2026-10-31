@@ -23,6 +23,13 @@ La plateforme intègre des services publics externes pour enrichir automatiqueme
 
 ---
 
+## 📹 Vidéo de démonstration
+
+La vidéo de présentation et de démonstration du projet (durée ~5-8 min) est accessible sur YouTube (non répertoriée) :  
+👉 **[Regarder la vidéo de démonstration sur YouTube](https://youtu.be/92a3d1tmdZA)** (`https://youtu.be/92a3d1tmdZA`)
+
+---
+
 ## 2. Prérequis système
 
 * **Python :** Version 3.12 ou supérieure.

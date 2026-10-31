@@ -19,6 +19,9 @@ L'architecture repose sur :
 * **Sécurité & Authentification :** Jetons asymétriques JSON Web Tokens (SimpleJWT).
 * **Découpage modulaire :** Trois applications distinctes (`accounts`, `trips`, `integrations`).
 
+### Vidéo de démonstration
+* **Lien YouTube (non répertoriée) :** [https://youtu.be/92a3d1tmdZA](https://youtu.be/92a3d1tmdZA)
+
 ---
 
 ## 3.2. Modèle de données et schéma relationnel
