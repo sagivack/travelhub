@@ -59,6 +59,12 @@ class Trip(models.Model):
         related_name="trips",
         verbose_name="Participants",
     )
+    image_url = models.URLField(
+        "URL de l'image",
+        max_length=500,
+        blank=True,
+        help_text="Adresse publique de l'image stockée dans Supabase Storage",
+    )
     created_at = models.DateTimeField("Date de création", auto_now_add=True)
     updated_at = models.DateTimeField("Dernière mise à jour", auto_now=True)
 
@@ -187,6 +193,8 @@ class Destination(models.Model):
         null=True,
         blank=True,
     )
+    region = models.CharField("Région", max_length=150, blank=True)
+    timezone = models.CharField("Fuseau horaire", max_length=64, blank=True)
     arrival_date = models.DateField("Date d'arrivée")
     departure_date = models.DateField("Date de départ")
     notes = models.TextField("Notes", blank=True)
@@ -219,6 +227,32 @@ class Destination(models.Model):
             orig = Destination.objects.filter(pk=self.pk).values("trip_id").first()
             if orig and orig["trip_id"] != self.trip_id:
                 validate_immutable_field(self, "trip", self.trip)
+
+    def save(self, *args, **kwargs):
+        """
+        Si la ville ou le pays change, l'ancienne localisation ne vaut plus rien :
+        on l'efface pour qu'un nouveau géocodage soit fait à la prochaine consultation.
+        """
+        if self.pk and kwargs.get("update_fields") is None:
+            orig = Destination.objects.filter(pk=self.pk).values("city", "country").first()
+            if orig and (orig["city"], orig["country"]) != (self.city, self.country):
+                self.latitude = None
+                self.longitude = None
+                self.country_code = ""
+                self.region = ""
+                self.timezone = ""
+        super().save(*args, **kwargs)
+
+    def apply_geocoding(self, geo: dict):
+        """Enregistre le résultat du géocodage Open-Meteo dans la destination."""
+        self.latitude = geo["latitude"]
+        self.longitude = geo["longitude"]
+        self.country_code = geo["country_code"]
+        self.region = (geo.get("region") or "")[:150]
+        self.timezone = (geo.get("timezone") or "")[:64]
+        self.save(
+            update_fields=["latitude", "longitude", "country_code", "region", "timezone"]
+        )
 
     def __str__(self):
         return f"{self.city}, {self.country}"

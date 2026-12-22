@@ -1,0 +1,40 @@
+# Déploiement du back-end Django et de PostgreSQL sur Render (New > Blueprint).
+databases:
+  - name: travelhub-db
+    plan: free
+    region: virginia
+    databaseName: travelhub
+    user: travelhub_user
+    postgresMajorVersion: "16"
+    ipAllowList: [] # base accessible seulement depuis Render
+
+services:
+  - type: web
+    name: travelhub-api
+    runtime: python
+    plan: free
+    region: virginia
+    rootDir: TravelHub
+    buildCommand: bash build.sh
+    startCommand: gunicorn travelhub.wsgi --workers 2 --timeout 60
+    envVars:
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: DB_NAME
+        fromDatabase: { name: travelhub-db, property: database }
+      - key: DB_USER
+        fromDatabase: { name: travelhub-db, property: user }
+      - key: DB_PASSWORD
+        fromDatabase: { name: travelhub-db, property: password }
+      - key: DB_HOST
+        fromDatabase: { name: travelhub-db, property: host }
+      - key: DB_PORT
+        fromDatabase: { name: travelhub-db, property: port }
+      # Adresse du site Vercel, à compléter dans Render (ex. https://travelhub.vercel.app)
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      # Toutes les connexions passent par le serveur Next.js : elles partagent la même limite
+      - key: THROTTLE_ANON
+        value: 1000/hour

@@ -4,9 +4,13 @@ Conforme à la section 13 de TRAVELHUB_SPEC.md.
 """
 
 from django.contrib import admin
+from django.core.exceptions import ValidationError
 from django.db.models import Count
+from django.forms.models import BaseInlineFormSet
 
 from trips.models import Activity, Destination, Participation, Trip
+from trips.services import sync_owner_participation
+from trips.validators import validate_destination_within_trip
 
 # Personnalisation des titres de l'interface d'administration
 admin.site.site_header = "Administration TravelHub"
@@ -21,9 +25,43 @@ class ParticipationInline(admin.TabularInline):
     autocomplete_fields = ["user"]
 
 
+class DestinationFormSet(BaseInlineFormSet):
+    """
+    Valide les destinations saisies avec leur voyage, même si celui-ci n'est pas encore
+    enregistré : dates comprises dans le voyage et absence de chevauchement.
+    """
+
+    def _construct_form(self, i, **kwargs):
+        form = super()._construct_form(i, **kwargs)
+        if self.instance.pk:
+            # Le clean() du modèle doit voir les nouvelles dates du voyage, pas celles en base.
+            form.instance.trip = self.instance
+        return form
+
+    def clean(self):
+        super().clean()
+        stays = []
+        for form in self.forms:
+            data = getattr(form, "cleaned_data", None) or {}
+            arrival, departure = data.get("arrival_date"), data.get("departure_date")
+            if data.get("DELETE") or not arrival or not departure:
+                continue
+            if self.instance.start_date and self.instance.end_date:
+                try:
+                    validate_destination_within_trip(arrival, departure, self.instance)
+                except ValidationError as exc:
+                    # Un formset n'accepte qu'une liste d'erreurs, pas un dictionnaire par champ
+                    raise ValidationError(sorted(set(exc.messages))) from exc
+            for city, other_arrival, other_departure in stays:
+                if arrival < other_departure and departure > other_arrival:
+                    raise ValidationError(f"« {data.get('city')} » chevauche « {city} ».")
+            stays.append((data.get("city"), arrival, departure))
+
+
 class DestinationInline(admin.TabularInline):
     """Inline pour afficher et gérer les destinations au sein du voyage."""
     model = Destination
+    formset = DestinationFormSet
     extra = 0
     fields = ("city", "country", "arrival_date", "departure_date")
 
@@ -64,6 +102,11 @@ class TripAdmin(admin.ModelAdmin):
     def destination_count(self, obj):
         return getattr(obj, "destination_count", 0)
 
+    def save_related(self, request, form, formsets, change):
+        """Garantit que le propriétaire du voyage a toujours sa participation « owner »."""
+        super().save_related(request, form, formsets, change)
+        sync_owner_participation(form.instance)
+
     @admin.action(description="Marquer comme terminé")
     def mark_as_completed(self, request, queryset):
         """Passe le statut des voyages sélectionnés à COMPLETED."""
@@ -84,7 +127,7 @@ class DestinationAdmin(admin.ModelAdmin):
     list_filter = ("country",)
     search_fields = ("city", "country", "trip__title")
     inlines = [ActivityInline]
-    readonly_fields = ("latitude", "longitude", "country_code")
+    readonly_fields = ("latitude", "longitude", "country_code", "region", "timezone")
 
 
 @admin.register(Activity)

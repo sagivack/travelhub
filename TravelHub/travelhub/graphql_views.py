@@ -4,7 +4,6 @@ Conforme à la section 12.1 de TRAVELHUB_SPEC.md.
 """
 
 from functools import wraps
-from django.views.decorators.csrf import csrf_exempt
 from graphene_django.views import GraphQLView
 from graphql import GraphQLError
 from rest_framework.exceptions import AuthenticationFailed

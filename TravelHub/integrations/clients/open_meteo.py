@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 
+# Abréviations courantes qu'Open-Meteo ne renvoie jamais comme nom de pays
+COUNTRY_ALIASES = {"usa": "us", "etats unis d'amerique": "us", "uk": "gb", "angleterre": "gb", "england": "gb"}
+
 
 def _normalize_string(text: str) -> str:
     """Normalise une chaîne en minuscules et sans accents pour faciliter la comparaison."""
@@ -29,27 +32,12 @@ def _normalize_string(text: str) -> str:
     return "".join(c for c in normalized if not unicodedata.combining(c)).strip().lower()
 
 
-def geocode(city: str, country: str = "", country_code: str = "") -> dict:
-    """
-    Interroge l'API de géocodage Open-Meteo pour obtenir les coordonnées géographiques d'une ville.
-    Résultat mis en cache 24 h (clé geo:<city>:<country>).
-    """
-    clean_city = (city or "").strip()
-    clean_country = (country or "").strip()
-    clean_country_code = (country_code or "").strip().upper()
-
-    if not clean_city:
-        raise LocationNotFoundError("Le nom de la ville est requis pour le géocodage.")
-
-    cache_key = f"geo:{_normalize_string(clean_city)}:{_normalize_string(clean_country)}"
-    cached_data = cache.get(cache_key)
-    if cached_data is not None:
-        return cached_data
-
+def _search_city(clean_city: str, language: str) -> list[dict]:
+    """Appelle le géocodage Open-Meteo ; les noms de pays sont renvoyés dans la langue demandée."""
     params = {
         "name": clean_city,
         "count": 10,
-        "language": "fr",
+        "language": language,
         "format": "json",
     }
     timeout = getattr(settings, "EXTERNAL_API_TIMEOUT", 5)
@@ -72,7 +60,38 @@ def geocode(city: str, country: str = "", country_code: str = "") -> dict:
         logger.error("Réponse JSON invalide reçue d'Open-Meteo géocodage: %s", exc)
         raise ExternalServiceError("Données de géocodage reçues invalides.") from exc
 
-    results = data.get("results")
+    return data.get("results") or []
+
+
+def _match_country(results: list[dict], country: str) -> dict | None:
+    """Retourne le premier résultat situé dans le pays indiqué (nom ou code ISO-2)."""
+    wanted = _normalize_string(country).replace("-", " ")
+    wanted = COUNTRY_ALIASES.get(wanted, wanted)
+    for r in results:
+        name = _normalize_string(r.get("country", "")).replace("-", " ")
+        if wanted in (name, (r.get("country_code") or "").lower()):
+            return r
+    return None
+
+
+def geocode(city: str, country: str = "", country_code: str = "") -> dict:
+    """
+    Interroge l'API de géocodage Open-Meteo pour obtenir les coordonnées géographiques d'une ville.
+    Résultat mis en cache 24 h (clé geo:<city>:<country>).
+    """
+    clean_city = (city or "").strip()
+    clean_country = (country or "").strip()
+    clean_country_code = (country_code or "").strip().upper()
+
+    if not clean_city:
+        raise LocationNotFoundError("Le nom de la ville est requis pour le géocodage.")
+
+    cache_key = f"geo:{_normalize_string(clean_city)}:{_normalize_string(clean_country)}"
+    cached_data = cache.get(cache_key)
+    if cached_data is not None:
+        return cached_data
+
+    results = _search_city(clean_city, "fr")
     if not results:
         raise LocationNotFoundError(f"Aucune localisation trouvée pour la ville « {clean_city} ».")
 
@@ -86,13 +105,16 @@ def geocode(city: str, country: str = "", country_code: str = "") -> dict:
 
     # 2. Correspondance par nom de pays (insensible à la casse et aux accents)
     if not selected_result and clean_country:
-        norm_country = _normalize_string(clean_country)
-        for r in results:
-            if _normalize_string(r.get("country", "")) == norm_country:
-                selected_result = r
-                break
+        selected_result = _match_country(results, clean_country)
+        if not selected_result:
+            # Pays peut-être saisi en anglais (« Japan ») : seconde recherche dans cette langue
+            selected_result = _match_country(_search_city(clean_city, "en"), clean_country)
+        if not selected_result:
+            raise LocationNotFoundError(
+                f"La ville « {clean_city} » est introuvable dans le pays « {clean_country} »."
+            )
 
-    # 3. À défaut, choisir le résultat le plus peuplé
+    # 3. Sans pays précisé, choisir le résultat le plus peuplé
     if not selected_result:
         selected_result = max(results, key=lambda x: x.get("population") or 0)
 
@@ -103,7 +125,7 @@ def geocode(city: str, country: str = "", country_code: str = "") -> dict:
         "country": selected_result.get("country", clean_country),
         "country_code": (selected_result.get("country_code") or clean_country_code).upper(),
         "region": selected_result.get("admin1", ""),
-        "timezone": selected_result.get("timezone", "UTC"),
+        "timezone": selected_result.get("timezone", ""),
     }
 
     # Mise en cache 24 heures (86400 secondes)
@@ -124,7 +146,7 @@ def get_weather_forecast(
     """
     lat_f = float(latitude)
     lon_f = float(longitude)
-    today = timezone.now().date()
+    today = timezone.localdate()
     max_forecast_date = today + timedelta(days=15)  # 16 jours au total (J+0 à J+15)
 
     # Vérification de l'intersection du séjour avec la fenêtre de prévision

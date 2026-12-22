@@ -186,7 +186,7 @@ class OpenMeteoWeatherTests(SimpleTestCase):
     @patch("integrations.clients.open_meteo.requests.get")
     def test_weather_within_16_days_window(self, mock_get):
         """Prévisions météo complètes lorsque le séjour chevauche les 16 prochains jours."""
-        today = timezone.now().date()
+        today = timezone.localdate()
         arrival = today + timedelta(days=2)
         departure = today + timedelta(days=5)
 
@@ -223,7 +223,7 @@ class OpenMeteoWeatherTests(SimpleTestCase):
     @patch("integrations.clients.open_meteo.requests.get")
     def test_weather_outside_16_days_window(self, mock_get):
         """Séjour lointain (> 16 jours) : seules les conditions actuelles sont retournées avec un message."""
-        today = timezone.now().date()
+        today = timezone.localdate()
         arrival = today + timedelta(days=30)
         departure = today + timedelta(days=35)
 

@@ -54,7 +54,7 @@ def duplicate_trip(
         new_start = trip.start_date
         new_end = trip.end_date
 
-    new_title = title.strip() if title and title.strip() else f"Copie de {trip.title}"
+    new_title = title.strip() if title and title.strip() else f"Copie de {trip.title}"[:150]
 
     # 1. Création de la copie du voyage
     new_trip = Trip.objects.create(
@@ -82,6 +82,8 @@ def duplicate_trip(
             country_code=dest.country_code,
             latitude=dest.latitude,
             longitude=dest.longitude,
+            region=dest.region,
+            timezone=dest.timezone,
             arrival_date=dest.arrival_date + delta,
             departure_date=dest.departure_date + delta,
             notes=dest.notes,
@@ -99,3 +101,19 @@ def duplicate_trip(
             )
 
     return new_trip
+
+
+@transaction.atomic
+def sync_owner_participation(trip: Trip):
+    """
+    Aligne les participations sur trip.owner (utilisé par Django Admin).
+    L'ancien propriétaire éventuel devient éditeur.
+    """
+    Participation.objects.filter(trip=trip, role=Participation.Role.OWNER).exclude(
+        user_id=trip.owner_id
+    ).update(role=Participation.Role.EDITOR)
+    Participation.objects.update_or_create(
+        trip=trip,
+        user_id=trip.owner_id,
+        defaults={"role": Participation.Role.OWNER},
+    )

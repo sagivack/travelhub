@@ -12,6 +12,9 @@ SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 
 DEBUG = os.environ.get("DJANGO_DEBUG", "False") == "True"
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
+# Adresse publique fournie automatiquement par Render
+if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
+    ALLOWED_HOSTS.append(os.environ["RENDER_EXTERNAL_HOSTNAME"])
 if DEBUG or "test" in sys.argv:
     if "testserver" not in ALLOWED_HOSTS:
         ALLOWED_HOSTS.append("testserver")
@@ -39,6 +42,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",  # Doit être le plus haut possible pour gérer les en-têtes CORS
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",  # Fichiers statiques (admin, Swagger) en production
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -115,7 +119,11 @@ REST_FRAMEWORK = {
         "rest_framework.throttling.AnonRateThrottle",
         "rest_framework.throttling.UserRateThrottle",
     ],
-    "DEFAULT_THROTTLE_RATES": {"anon": "60/hour", "user": "1000/hour"},
+    # Ajustable : derrière Next.js, toutes les connexions proviennent de l'IP du serveur Vercel
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.environ.get("THROTTLE_ANON", "60/hour"),
+        "user": os.environ.get("THROTTLE_USER", "1000/hour"),
+    },
 }
 
 # Désactiver le throttling pendant les tests unitaires pour éviter des faux négatifs
@@ -152,6 +160,16 @@ CORS_ALLOWED_ORIGINS = [
     if origin.strip()
 ]
 
+# Domaines HTTPS autorisés à soumettre les formulaires de l'administration
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
+if os.environ.get("RENDER_EXTERNAL_URL"):
+    CSRF_TRUSTED_ORIGINS.append(os.environ["RENDER_EXTERNAL_URL"])
+
 # Cache mémoire pour les intégrations externes
 CACHES = {
     "default": {
@@ -163,6 +181,8 @@ EXTERNAL_API_TIMEOUT = int(os.environ.get("EXTERNAL_API_TIMEOUT", 5))
 
 # Paramètres de sécurité en production
 if not DEBUG:
+    # Render/Railway terminent HTTPS avant Django : sans cet en-tête, la redirection bouclerait
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True

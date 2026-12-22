@@ -85,16 +85,13 @@ def build_destination_details(destination: Destination) -> dict:
                 country=destination.country,
                 country_code=destination.country_code,
             )
-            destination.latitude = geo_result["latitude"]
-            destination.longitude = geo_result["longitude"]
-            destination.country_code = geo_result["country_code"]
-            destination.save(update_fields=["latitude", "longitude", "country_code"])
+            destination.apply_geocoding(geo_result)
 
             geo_data = {
                 "latitude": float(destination.latitude),
                 "longitude": float(destination.longitude),
-                "region": geo_result.get("region", ""),
-                "timezone": geo_result.get("timezone", "UTC"),
+                "region": destination.region,
+                "timezone": destination.timezone or None,
             }
         except LocationNotFoundError as exc:
             geo_status = "not_found"
@@ -106,8 +103,8 @@ def build_destination_details(destination: Destination) -> dict:
         geo_data = {
             "latitude": float(destination.latitude),
             "longitude": float(destination.longitude),
-            "region": "",
-            "timezone": "UTC",
+            "region": destination.region,
+            "timezone": destination.timezone or None,
         }
 
     # 3. Météo

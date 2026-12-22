@@ -4,14 +4,13 @@ Conforme aux sections 12.2, 12.3 et 12.4 de TRAVELHUB_SPEC.md.
 """
 
 from decimal import Decimal
-from django.db.models import Count, Q, Sum
-from django.db.models.functions import Coalesce
+from django.db.models import Q
 from django.utils import timezone
 import graphene
 from graphene_django import DjangoObjectType
 from graphql import GraphQLError
 
-from accounts.schema import UserType
+import accounts.schema  # noqa: F401 (enregistre UserType dans Graphene)
 from integrations.services import build_destination_details
 from travelhub.graphql_views import login_required
 from trips.models import Activity, Destination, Participation, Trip
@@ -112,6 +111,8 @@ class DestinationType(DjangoObjectType):
             "country_code",
             "latitude",
             "longitude",
+            "region",
+            "timezone",
             "arrival_date",
             "departure_date",
             "notes",
@@ -119,12 +120,10 @@ class DestinationType(DjangoObjectType):
         )
 
     def resolve_activities(self, info):
-        return self.activities.order_by("date", "start_time", "id")
+        return self.activities.all()
 
     def resolve_total_cost(self, info):
-        return self.activities.aggregate(
-            total=Coalesce(Sum("cost"), Decimal("0.00"))
-        )["total"]
+        return sum((a.cost for a in self.activities.all()), Decimal("0.00"))
 
 
 class TripType(DjangoObjectType):
@@ -146,26 +145,29 @@ class TripType(DjangoObjectType):
             "start_date",
             "end_date",
             "status",
+            "image_url",
             "created_at",
             "updated_at",
         )
 
     def resolve_destinations(self, info):
-        return self.destinations.order_by("arrival_date", "id")
+        return self.destinations.all()
 
     def resolve_participations(self, info):
-        return self.participations.select_related("user").all()
+        return self.participations.all()
 
     def resolve_duration_days(self, info):
         return self.duration_days
 
     def resolve_total_cost(self, info):
-        return Activity.objects.filter(destination__trip=self).aggregate(
-            total=Coalesce(Sum("cost"), Decimal("0.00"))
-        )["total"]
+        return sum(
+            (a.cost for d in self.destinations.all() for a in d.activities.all()),
+            Decimal("0.00"),
+        )
 
     def resolve_my_role(self, info):
-        return get_trip_role(info.context.user, self)
+        user_id = info.context.user.id
+        return next((p.role for p in self.participations.all() if p.user_id == user_id), None)
 
 
 # ----------------------------------------------------------------------
@@ -339,6 +341,7 @@ class TripInput(graphene.InputObjectType):
     start_date = graphene.Date(required=True)
     end_date = graphene.Date(required=True)
     status = graphene.String()
+    image_url = graphene.String()
 
 
 class TripUpdateInput(graphene.InputObjectType):
@@ -347,6 +350,7 @@ class TripUpdateInput(graphene.InputObjectType):
     start_date = graphene.Date()
     end_date = graphene.Date()
     status = graphene.String()
+    image_url = graphene.String()
 
 
 class DestinationInput(graphene.InputObjectType):
@@ -496,7 +500,7 @@ class DuplicateTrip(graphene.Mutation):
         if start_date is not None:
             data["start_date"] = start_date
 
-        serializer = TripDuplicateSerializer(data=data)
+        serializer = TripDuplicateSerializer(data=data, context={"trip": trip})
         if not serializer.is_valid():
             return TripPayload(ok=False, errors=format_drf_errors(serializer.errors))
 
@@ -865,7 +869,7 @@ class Query(graphene.ObjectType):
                 | Q(destinations__city__icontains=clean_search)
             ).distinct()
         if upcoming:
-            qs = qs.filter(end_date__gte=timezone.now().date())
+            qs = qs.filter(start_date__gte=timezone.localdate())
 
         if order_by:
             if order_by not in ORDER_BY_WHITELIST:
@@ -874,7 +878,10 @@ class Query(graphene.ObjectType):
         else:
             qs = qs.order_by("-start_date", "id")
 
-        return qs
+        # Préchargement des relations : nombre de requêtes SQL constant (pas de N+1)
+        return qs.select_related("owner").prefetch_related(
+            "participations__user", "destinations__activities"
+        )
 
     @login_required
     def resolve_trip(self, info, id):

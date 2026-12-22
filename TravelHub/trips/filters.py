@@ -21,11 +21,7 @@ class TripFilter(django_filters.FilterSet):
     start_before = django_filters.DateFilter(field_name="start_date", lookup_expr="lte")
     end_after = django_filters.DateFilter(field_name="end_date", lookup_expr="gte")
     end_before = django_filters.DateFilter(field_name="end_date", lookup_expr="lte")
-    country = django_filters.CharFilter(
-        field_name="destinations__country",
-        lookup_expr="icontains",
-        distinct=True,
-    )
+    country = django_filters.CharFilter(method="filter_country")
     role = django_filters.ChoiceFilter(
         choices=Participation.Role.choices,
         method="filter_by_role",
@@ -45,6 +41,14 @@ class TripFilter(django_filters.FilterSet):
             "upcoming",
         ]
 
+    def filter_country(self, queryset, name, value):
+        """
+        Filtre par pays visité avec une sous-requête : une jointure multiplierait
+        les lignes et fausserait le total_cost annoté.
+        """
+        trip_ids = Destination.objects.filter(country__icontains=value).values("trip_id")
+        return queryset.filter(id__in=trip_ids)
+
     def filter_by_role(self, queryset, name, value):
         """Filtre les voyages selon le rôle de l'utilisateur connecté."""
         user = getattr(self.request, "user", None)
@@ -58,7 +62,7 @@ class TripFilter(django_filters.FilterSet):
     def filter_upcoming(self, queryset, name, value):
         """Filtre les voyages dont la date de début est aujourd'hui ou dans le futur."""
         if value:
-            today = timezone.now().date()
+            today = timezone.localdate()
             return queryset.filter(start_date__gte=today)
         return queryset
 

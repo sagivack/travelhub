@@ -3,10 +3,10 @@ Vues API REST (ViewSets) pour les voyages, destinations et activités.
 Conformes aux sections 8 et 9 de TRAVELHUB_SPEC.md.
 """
 
+from collections.abc import Mapping
 from decimal import Decimal
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Sum
 from django.db.models.functions import Coalesce
-from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
@@ -39,6 +39,20 @@ from integrations.exceptions import (
     LocationNotFoundError,
 )
 from integrations.services import build_destination_details
+
+
+def find_parent(model, data, field):
+    """
+    Retrouve l'objet parent désigné dans le corps de la requête.
+    Retourne None si la valeur est absente ou invalide : le serializer renverra alors un 400.
+    """
+    value = data.get(field) if isinstance(data, Mapping) else None
+    if not isinstance(value, (int, str)):
+        return None
+    try:
+        return model.objects.filter(id=int(value)).first()
+    except ValueError:
+        return None
 
 
 class TripViewSet(viewsets.ModelViewSet):
@@ -154,7 +168,7 @@ class TripViewSet(viewsets.ModelViewSet):
         ]
 
         # Prochaine activité à venir (date >= aujourd'hui)
-        today = timezone.now().date()
+        today = timezone.localdate()
         next_act = (
             Activity.objects.filter(destination__trip=trip, date__gte=today)
             .order_by("date", "start_time")
@@ -204,7 +218,7 @@ class TripViewSet(viewsets.ModelViewSet):
         Nécessite d'être participant au voyage d'origine.
         """
         trip = self.get_object()
-        serializer = TripDuplicateSerializer(data=request.data)
+        serializer = TripDuplicateSerializer(data=request.data, context={"trip": trip})
         serializer.is_valid(raise_exception=True)
 
         new_trip = duplicate_trip(
@@ -213,6 +227,8 @@ class TripViewSet(viewsets.ModelViewSet):
             title=serializer.validated_data.get("title"),
             start_date=serializer.validated_data.get("start_date"),
         )
+        # Relecture avec les annotations (nombre de destinations, coût total)
+        new_trip = self.get_queryset().get(pk=new_trip.pk)
         output_serializer = TripSerializer(new_trip, context={"request": request})
         return Response(output_serializer.data, status=status.HTTP_201_CREATED)
 
@@ -347,11 +363,9 @@ class DestinationViewSet(viewsets.ModelViewSet):
     ordering_fields = ["arrival_date", "departure_date", "city", "total_cost"]
 
     def create(self, request, *args, **kwargs):
-        trip_id = request.data.get("trip")
-        if trip_id:
-            trip = Trip.objects.filter(id=trip_id).first()
-            if trip and get_trip_role(request.user, trip) == Participation.Role.VIEWER:
-                raise PermissionDenied("Les lecteurs ne peuvent pas ajouter de destination à ce voyage.")
+        trip = find_parent(Trip, request.data, "trip")
+        if trip and get_trip_role(request.user, trip) == Participation.Role.VIEWER:
+            raise PermissionDenied("Les lecteurs ne peuvent pas ajouter de destination à ce voyage.")
         return super().create(request, *args, **kwargs)
 
     def get_queryset(self):
@@ -414,10 +428,7 @@ class DestinationViewSet(viewsets.ModelViewSet):
                     country=destination.country,
                     country_code=destination.country_code,
                 )
-                destination.latitude = geo["latitude"]
-                destination.longitude = geo["longitude"]
-                destination.country_code = geo["country_code"]
-                destination.save(update_fields=["latitude", "longitude", "country_code"])
+                destination.apply_geocoding(geo)
             except LocationNotFoundError as e:
                 return Response({"detail": str(e)}, status=status.HTTP_404_NOT_FOUND)
             except ExternalServiceError as e:
@@ -457,10 +468,7 @@ class DestinationViewSet(viewsets.ModelViewSet):
                     country=destination.country,
                     country_code=destination.country_code,
                 )
-                destination.latitude = geo["latitude"]
-                destination.longitude = geo["longitude"]
-                destination.country_code = geo["country_code"]
-                destination.save(update_fields=["latitude", "longitude", "country_code"])
+                destination.apply_geocoding(geo)
             except LocationNotFoundError:
                 return Response(
                     {"detail": "Code de pays introuvable pour cette destination."},
@@ -497,11 +505,9 @@ class ActivityViewSet(viewsets.ModelViewSet):
     ordering_fields = ["date", "cost", "name"]
 
     def create(self, request, *args, **kwargs):
-        dest_id = request.data.get("destination")
-        if dest_id:
-            dest = Destination.objects.filter(id=dest_id).select_related("trip").first()
-            if dest and get_trip_role(request.user, dest.trip) == Participation.Role.VIEWER:
-                raise PermissionDenied("Les lecteurs ne peuvent pas ajouter d'activité à ce voyage.")
+        dest = find_parent(Destination, request.data, "destination")
+        if dest and get_trip_role(request.user, dest.trip) == Participation.Role.VIEWER:
+            raise PermissionDenied("Les lecteurs ne peuvent pas ajouter d'activité à ce voyage.")
         return super().create(request, *args, **kwargs)
 
     def get_queryset(self):

@@ -6,7 +6,7 @@ et sont réutilisées par les modèles (clean), les serializers DRF et les mutat
 """
 
 from decimal import Decimal
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 
 
 def validate_not_blank(value: str, field_name: str = "title"):
@@ -126,7 +126,7 @@ def validate_trip_date_reduction(trip_instance, new_start_date, new_end_date):
     for dest in destinations:
         if (new_start_date and dest.arrival_date < new_start_date) or (new_end_date and dest.departure_date > new_end_date):
             raise ValidationError({
-                "non_field_errors": f"Impossible : la destination « {dest.city} » sortirait des dates du voyage."
+                NON_FIELD_ERRORS: f"Impossible : la destination « {dest.city} » sortirait des dates du voyage."
             })
 
 
@@ -141,7 +141,7 @@ def validate_destination_date_reduction(dest_instance, new_arrival_date, new_dep
     for act in activities:
         if (new_arrival_date and act.date < new_arrival_date) or (new_departure_date and act.date > new_departure_date):
             raise ValidationError({
-                "non_field_errors": f"Impossible : l'activité « {act.name} » sortirait des dates de la destination."
+                NON_FIELD_ERRORS: f"Impossible : l'activité « {act.name} » sortirait des dates de la destination."
             })
 
 

@@ -28,10 +28,19 @@ class Command(BaseCommand):
             action="store_true",
             help="Supprime au préalable les données de démonstration existantes.",
         )
+        parser.add_argument(
+            "--si-absent",
+            action="store_true",
+            help="Ne fait rien si les voyages de démonstration existent déjà (déploiement).",
+        )
 
     @transaction.atomic
     def handle(self, *args, **options):
         reset = options.get("reset", False)
+
+        if options.get("si_absent") and Trip.objects.filter(title__in=DEMO_TRIP_TITLES).exists():
+            self.stdout.write("Données de démonstration déjà présentes.")
+            return
 
         if reset:
             self.stdout.write(self.style.WARNING("Suppression des données de démonstration existantes..."))
@@ -73,7 +82,7 @@ class Command(BaseCommand):
         charlie.set_password(DEMO_PASSWORD)
         charlie.save()
 
-        today = timezone.now().date()
+        today = timezone.localdate()
 
         # -------------------------------------------------------------
         # 1. Voyage : Escapade en Europe (Alice = owner, Bob = editor, Charlie = viewer)

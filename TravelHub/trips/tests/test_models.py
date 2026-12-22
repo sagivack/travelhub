@@ -6,7 +6,7 @@ Couvre les règles de validation V1 à V10 et les contraintes PostgreSQL (CheckC
 from datetime import date, timedelta
 from decimal import Decimal
 from django.contrib.auth import get_user_model
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
@@ -101,7 +101,7 @@ class TripModelTests(TestCase):
         trip.end_date = today + timedelta(days=8)
         with self.assertRaises(ValidationError) as ctx:
             trip.full_clean()
-        self.assertIn("non_field_errors", ctx.exception.message_dict)
+        self.assertIn(NON_FIELD_ERRORS, ctx.exception.message_dict)
 
 
 class ParticipationModelTests(TestCase):
@@ -345,4 +345,4 @@ class ActivityModelTests(TestCase):
         self.dest.departure_date = self.today + timedelta(days=4)
         with self.assertRaises(ValidationError) as ctx:
             self.dest.full_clean()
-        self.assertIn("non_field_errors", ctx.exception.message_dict)
+        self.assertIn(NON_FIELD_ERRORS, ctx.exception.message_dict)

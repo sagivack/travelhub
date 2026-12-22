@@ -7,7 +7,7 @@ et converties en rest_framework.serializers.ValidationError (400 Bad Request).
 
 from decimal import Decimal
 from django.contrib.auth import get_user_model
-from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from trips.models import Activity, Destination, Participation, Trip
@@ -26,6 +26,16 @@ from trips.validators import (
 )
 
 User = get_user_model()
+
+
+def to_drf_errors(exc: DjangoValidationError):
+    """Convertit une erreur Django en erreurs DRF (clé non_field_errors pour l'erreur globale)."""
+    if not hasattr(exc, "error_dict"):
+        return exc.messages
+    return {
+        ("non_field_errors" if field == NON_FIELD_ERRORS else field): messages
+        for field, messages in exc.message_dict.items()
+    }
 
 
 class UserSummarySerializer(serializers.ModelSerializer):
@@ -142,7 +152,7 @@ class ActivitySerializer(serializers.ModelSerializer):
             if self.instance and "destination" in attrs:
                 validate_immutable_field(self.instance, "destination", attrs["destination"])
         except DjangoValidationError as exc:
-            raise serializers.ValidationError(exc.message_dict if hasattr(exc, "message_dict") else exc.messages)
+            raise serializers.ValidationError(to_drf_errors(exc))
 
         return attrs
 
@@ -155,7 +165,7 @@ class DestinationSerializer(serializers.ModelSerializer):
 
     activity_count = serializers.IntegerField(read_only=True, default=0)
     total_cost = serializers.DecimalField(
-        max_digits=10,
+        max_digits=20,
         decimal_places=2,
         read_only=True,
         default=Decimal("0.00"),
@@ -223,7 +233,7 @@ class DestinationSerializer(serializers.ModelSerializer):
             if self.instance and "trip" in attrs:
                 validate_immutable_field(self.instance, "trip", attrs["trip"])
         except DjangoValidationError as exc:
-            raise serializers.ValidationError(exc.message_dict if hasattr(exc, "message_dict") else exc.messages)
+            raise serializers.ValidationError(to_drf_errors(exc))
 
         return attrs
 
@@ -232,9 +242,18 @@ class DestinationDetailSerializer(DestinationSerializer):
     """Sérialiseur de destination incluant la liste de ses activités imbriquées."""
 
     activities = ActivitySerializer(many=True, read_only=True)
+    # Calculés sur les activités préchargées : la destination imbriquée n'est pas annotée.
+    activity_count = serializers.SerializerMethodField()
+    total_cost = serializers.SerializerMethodField()
 
     class Meta(DestinationSerializer.Meta):
         fields = DestinationSerializer.Meta.fields + ("activities",)
+
+    def get_activity_count(self, obj) -> int:
+        return len(obj.activities.all())
+
+    def get_total_cost(self, obj) -> str:
+        return str(sum((act.cost for act in obj.activities.all()), Decimal("0.00")))
 
 
 class TripSerializer(serializers.ModelSerializer):
@@ -249,7 +268,7 @@ class TripSerializer(serializers.ModelSerializer):
     destination_count = serializers.IntegerField(read_only=True, default=0)
     activity_count = serializers.IntegerField(read_only=True, default=0)
     total_cost = serializers.DecimalField(
-        max_digits=10,
+        max_digits=20,
         decimal_places=2,
         read_only=True,
         default=Decimal("0.00"),
@@ -264,6 +283,7 @@ class TripSerializer(serializers.ModelSerializer):
             "start_date",
             "end_date",
             "status",
+            "image_url",
             "duration_days",
             "owner",
             "my_role",
@@ -304,7 +324,7 @@ class TripSerializer(serializers.ModelSerializer):
             if self.instance and (start_date or end_date):
                 validate_trip_date_reduction(self.instance, start_date, end_date)
         except DjangoValidationError as exc:
-            raise serializers.ValidationError(exc.message_dict if hasattr(exc, "message_dict") else exc.messages)
+            raise serializers.ValidationError(to_drf_errors(exc))
 
         return attrs
 
@@ -327,3 +347,12 @@ class TripDuplicateSerializer(serializers.Serializer):
 
     title = serializers.CharField(required=False, allow_blank=True, max_length=150)
     start_date = serializers.DateField(required=False)
+
+    def validate_start_date(self, value):
+        trip = self.context.get("trip")
+        if trip:
+            try:
+                trip.end_date + (value - trip.start_date)
+            except OverflowError:
+                raise serializers.ValidationError("Cette date est trop éloignée.")
+        return value
